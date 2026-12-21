@@ -1,11 +1,13 @@
 <!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>월드메이커 · 대륙 지도</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#102e35;color:#f5efda;font:16px system-ui}header,footer{padding:1rem 4vw;display:flex;gap:1rem;align-items:center;flex-wrap:wrap}header{border-bottom:1px solid #426068}h1{font:normal 1.8rem Georgia,serif;margin:0 auto 0 0}button,input{font:inherit;padding:.55rem;border-radius:5px;border:1px solid #849e94}input{width:8em}button{background:#e2d7ad;cursor:pointer}canvas{width:100%;height:68vh;display:block;touch-action:none;cursor:grab}footer{justify-content:space-between;border-top:1px solid #426068}
-</style><header><h1>Worldmaker / 대륙 지도</h1><form><label>세계 시드 <input id="seed" value="1729" required maxlength="50"></label> <button>생성</button></form><button id="random">무작위 대륙</button></header><canvas aria-label="회전 가능한 대륙 지형"></canvas><footer><output></output><span>드래그로 회전 · 휠로 확대</span></footer>
+</style><header><h1>Worldmaker / 대륙 지도</h1><form><label>세계 시드 <input id="seed" value="1729" required maxlength="50"></label> <button>생성</button></form><button id="random">무작위 대륙</button><label><input id="hex" type="checkbox" style="width:auto"> 육각 격자</label></header><canvas aria-label="회전 가능한 대륙 지형"></canvas><footer><output></output><span>드래그로 회전 · 휠로 확대</span></footer>
 <script>
 const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d');
-const size=240;
-let tiles=[], terrainHeights=[], angle=-.4, zoom=1;
+const size=512;
+const stride=size+1;
+const hex=document.querySelector("#hex");
+let colors=[], terrainHeights=[], rivers=[], hexagons=[], angle=-.4, zoom=1;
 function generate(seed){
  let state=2166136261;
  for(const c of seed) state=Math.imul(state^c.charCodeAt(0),16777619);
@@ -38,17 +40,70 @@ function generate(seed){
   const foothills=Math.pow(noise(x,y,12),3)*7;
   heights.push(coast>0?Math.min(1,coast*5)*(2+24*ridge+foothills):coast);
  }
+ rivers=routeRivers(heights);
  terrainHeights=heights;
- tiles=[];
+ hexagons=makeHexagons(heights);
+ const palette=Array.from({length:31},(_,z)=>Array.from({length:81},(_,light)=>
+  'hsl('+Math.max(40,103-z*5)+' 25% '+light+'%)'));
+ colors=[];
+ let land=0;
  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
-  const k=y*(size+1)+x,h=[heights[k],heights[k+1],heights[k+size+2],heights[k+size+1]];
-  const z=h.reduce((a,b)=>a+b)/4;
-  const light=Math.min(80,Math.max(20,42+(h[0]-h[2])*12+z));
-  const color=z<0?(z>-.04?'#39777a':'#24545f'):z<.23?'#c8c59b':'hsl('+Math.max(40,103-z*5)+' 25% '+light+'%)';
-  tiles.push({x:x-size/2,y:y-size/2,h,color,land:z>0});
+  const k=y*stride+x;
+  const diagonal=heights[k+stride+1];
+  const z=(heights[k]+heights[k+1]+diagonal+heights[k+stride])/4;
+  const light=Math.round(Math.min(80,Math.max(20,42+(heights[k]-diagonal)*24+z)));
+  colors.push(z<0?(z>-.04?'#39777a':'#24545f'):z<.23?'#c8c59b':palette[Math.min(30,Math.round(z))][light]);
+  if(z>0)land++;
  }
- document.querySelector('output').textContent='육지 '+Math.round(100*tiles.filter(t=>t.land).length/tiles.length)+'% · '+size+' × '+size+' 지형';
+ document.querySelector('output').textContent='육지 '+Math.round(100*land/(size*size))+'% · '+size+' × '+size+' 지형';
  draw();
+}
+function routeRivers(heights){
+ const downstream=new Int32Array(heights.length).fill(-1);
+ const water=new Uint32Array(heights.length);
+ const land=[];
+ for(let y=1;y<size;y++)for(let x=1;x<size;x++){
+  const k=y*stride+x;
+  if(heights[k]<=0)continue;
+  land.push(k);
+  water[k]=1;
+  let bestSlope=0;
+  for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+   if(!dx&&!dy)continue;
+   const next=k+dy*stride+dx;
+   const slope=(heights[k]-heights[next])/(dx&&dy?Math.SQRT2:1);
+   if(slope>bestSlope){bestSlope=slope;downstream[k]=next}
+  }
+ }
+ land.sort((a,b)=>heights[b]-heights[a]);
+ const segments=[];
+ for(const k of land){
+  const next=downstream[k];
+  if(next<0)continue;
+  water[next]+=water[k];
+  if(water[k]>=180)segments.push([k,next,water[k]]);
+ }
+ // Cut shallow channels after routing. Preserve coast elevations.
+ for(const [k,next,flow] of segments){
+  const floor=Math.max(0,heights[next]);
+  heights[k]-=Math.min(.35,Math.log2(flow/180+1)*.075,(heights[k]-floor)*.5);
+ }
+ return segments;
+}
+function makeHexagons(heights){
+ const radius=13, width=Math.sqrt(3)*radius;
+ const cells=[];
+ for(let row=0,y=radius;y<=size-radius;row++,y+=radius*1.5){
+  for(let x=width/2+(row%2)*width/2;x<=size-width/2;x+=width){
+   if(heights[Math.round(y)*stride+Math.round(x)]<=0)continue;
+   cells.push(Array.from({length:6},(_,corner)=>{
+    const theta=Math.PI/6+corner*Math.PI/3;
+    const px=x+radius*Math.cos(theta),py=y+radius*Math.sin(theta);
+    return [px-size/2,py-size/2,heights[Math.round(py)*stride+Math.round(px)]];
+   }));
+  }
+ }
+ return cells;
 }
 let pending=false;
 let interacting=false, settleTimer;
@@ -68,23 +123,57 @@ function draw(){
  if(canvas.height!==canvas.clientHeight)canvas.height=canvas.clientHeight;
  ctx.clearRect(0,0,canvas.width,canvas.height);
  const w=canvas.width,h=canvas.height,s=Math.min(w/(size*1.42),h/(size*.8))*zoom,c=Math.cos(angle),b=Math.sin(angle);
- function point(x,y,z){return [w/2+(x*c-y*b)*s,h*.56+((x*b+y*c)*.53-Math.max(0,z))*s]}
- const step=interacting?4:Math.max(1,Math.floor(3/zoom));
+ function point(x,y,z){return [w/2+(x*c-y*b)*s,h*.56+((x*b+y*c)*.53-Math.max(0,z)*size/240)*s]}
+ const step=interacting?8:zoom<1.6?8:zoom<3?4:zoom<5?2:1;
  const count=size/step;
  const xStart=b>=0?0:size-step, xStep=b>=0?step:-step;
  const yStart=c>=0?0:size-step, yStep=c>=0?step:-step;
  for(let row=0;row<count;row++)for(let col=0;col<count;col++){
-  const t=tiles[(yStart+row*yStep)*size+xStart+col*xStep];
   const gx=xStart+col*xStep, gy=yStart+row*yStep;
   const base=gy*(size+1)+gx;
   const corners=[terrainHeights[base],terrainHeights[base+step],
     terrainHeights[base+step*(size+1)+step],terrainHeights[base+step*(size+1)]];
+  const x=gx-size/2,y=gy-size/2;
+  const points=[point(x,y,corners[0]),point(x+step,y,corners[1]),
+   point(x+step,y+step,corners[2]),point(x,y+step,corners[3])];
+  if(points.every(p=>p[0]<-1)||points.every(p=>p[0]>w+1)
+   ||points.every(p=>p[1]<-1)||points.every(p=>p[1]>h+1))continue;
   ctx.beginPath();
-  [[0,0],[step,0],[step,step],[0,step]].forEach(([dx,dy],i)=>{const p=point(t.x+dx,t.y+dy,corners[i]);if(i)ctx.lineTo(...p);else ctx.moveTo(...p)});
-  ctx.closePath();ctx.fillStyle=ctx.strokeStyle=t.color;ctx.lineWidth=.65;ctx.fill();ctx.stroke();
+  ctx.moveTo(...points[0]);
+  for(let i=1;i<4;i++)ctx.lineTo(...points[i]);
+  const middle=step>>1;
+  ctx.closePath();
+  ctx.fillStyle=ctx.strokeStyle=colors[(gy+middle)*size+gx+middle];
+  ctx.lineWidth=.65;
+  ctx.fill();
+  ctx.stroke();
+ }
+ function riverPoint(index){
+  return point(index%stride-size/2,Math.floor(index/stride)-size/2,terrainHeights[index]);
+ }
+ ctx.beginPath();
+ for(const [from,to,flow] of rivers){
+  if(zoom<1.6&&flow<500)continue;
+  ctx.moveTo(...riverPoint(from));
+  ctx.lineTo(...riverPoint(to));
+ }
+ ctx.strokeStyle='#82d1dd';
+ ctx.lineWidth=1.15;
+ ctx.stroke();
+ if(hex.checked){
+  ctx.beginPath();
+  for(const corners of hexagons){
+   ctx.moveTo(...point(...corners[0]));
+   for(let i=1;i<6;i++)ctx.lineTo(...point(...corners[i]));
+   ctx.closePath();
+  }
+  ctx.strokeStyle='#f5efda88';
+  ctx.lineWidth=1;
+  ctx.stroke();
  }
 }
-const input=document.querySelector('input');
+hex.onchange=requestDraw;
+const input=document.querySelector('#seed');
 document.querySelector('form').onsubmit=e=>{e.preventDefault();generate(input.value)};
 document.querySelector('#random').onclick=()=>{input.value=Math.floor(Math.random()*1e8);generate(input.value)};
 canvas.onpointerdown=e=>canvas.setPointerCapture(e.pointerId);
