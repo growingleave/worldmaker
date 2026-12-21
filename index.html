@@ -1,0 +1,67 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>월드메이커 · 대륙 지도</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#102e35;color:#f5efda;font:16px system-ui}header,footer{padding:1rem 4vw;display:flex;gap:1rem;align-items:center;flex-wrap:wrap}header{border-bottom:1px solid #426068}h1{font:normal 1.8rem Georgia,serif;margin:0 auto 0 0}button,input{font:inherit;padding:.55rem;border-radius:5px;border:1px solid #849e94}input{width:8em}button{background:#e2d7ad;cursor:pointer}canvas{width:100%;height:68vh;display:block;touch-action:none;cursor:grab}footer{justify-content:space-between;border-top:1px solid #426068}
+</style><header><h1>Worldmaker / 대륙 지도</h1><form><label>세계 시드 <input id="seed" value="1729" required maxlength="50"></label> <button>생성</button></form><button id="random">무작위 대륙</button></header><canvas aria-label="회전 가능한 대륙 지형"></canvas><footer><output></output><span>드래그로 회전 · 휠로 확대</span></footer>
+<script>
+const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d');
+const size=240;
+let tiles=[], angle=-.4, zoom=1;
+function generate(seed){
+ let state=2166136261;
+ for(const c of seed) state=Math.imul(state^c.charCodeAt(0),16777619);
+ function random(){state=(Math.imul(state,1664525)+1013904223)>>>0; return state/4294967296}
+ const grid=Array.from({length:65*65},random);
+ function noise(x,y,f){
+  const u=x*f,v=y*f,i=Math.floor(u)+65*Math.floor(v);
+  let a=u%1,b=v%1;a=a*a*(3-2*a);b=b*b*(3-2*b);
+  return (1-b)*(grid[i]*(1-a)+grid[i+1]*a)+b*(grid[i+65]*(1-a)+grid[i+66]*a);
+ }
+ const heights=[];
+ for(let j=0;j<=size;j++)for(let i=0;i<=size;i++){
+  const x=i/size,y=j/size;
+  const bend=(noise(x,y,3)-.5)*.23;
+  const coast=.76-Math.hypot((x-.5+bend)*1.85,(y-.5)*2.05)
+    +(noise(x,y,5)-.5)*.45+(noise(x,y,16)-.5)*.19+(noise(x,y,48)-.5)*.065;
+  const ridge=Math.exp(-12*Math.abs(x-.35-.22*y-.12*Math.sin(8*y+grid[2]*6)));
+  heights.push(coast>0?coast*(6+ridge*34+Math.pow(noise(x,y,7),4)*22+noise(x,y,24)*5):coast);
+ }
+ tiles=[];
+ for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+  const k=y*(size+1)+x,h=[heights[k],heights[k+1],heights[k+size+2],heights[k+size+1]];
+  const z=h.reduce((a,b)=>a+b)/4;
+  const light=Math.min(80,Math.max(20,42+(h[0]-h[2])*12+z));
+  const color=z<0?(z>-.04?'#39777a':'#24545f'):z<.23?'#c8c59b':'hsl('+Math.max(40,103-z*5)+' 25% '+light+'%)';
+  tiles.push({x:x-size/2,y:y-size/2,h,color,land:z>0});
+ }
+ document.querySelector('output').textContent='육지 '+Math.round(100*tiles.filter(t=>t.land).length/tiles.length)+'% · '+size+' × '+size+' 지형';
+ draw();
+}
+let pending=false;
+function requestDraw(){
+ if(pending)return;
+ pending=true;
+ requestAnimationFrame(()=>{pending=false;draw()});
+}
+function draw(){
+ if(canvas.width!==canvas.clientWidth)canvas.width=canvas.clientWidth;
+ if(canvas.height!==canvas.clientHeight)canvas.height=canvas.clientHeight;
+ ctx.clearRect(0,0,canvas.width,canvas.height);
+ const w=canvas.width,h=canvas.height,s=Math.min(w/(size*1.42),h/(size*.8))*zoom,c=Math.cos(angle),b=Math.sin(angle);
+ function point(x,y,z){return [w/2+(x*c-y*b)*s,h*.56+((x*b+y*c)*.53-Math.max(0,z))*s]}
+ const xStart=b>=0?0:size-1, xStep=b>=0?1:-1;
+ const yStart=c>=0?0:size-1, yStep=c>=0?1:-1;
+ for(let row=0;row<size;row++)for(let col=0;col<size;col++){
+  const t=tiles[(yStart+row*yStep)*size+xStart+col*xStep];
+  ctx.beginPath();
+  [[0,0],[1,0],[1,1],[0,1]].forEach(([dx,dy],i)=>{const p=point(t.x+dx,t.y+dy,t.h[i]);if(i)ctx.lineTo(...p);else ctx.moveTo(...p)});
+  ctx.closePath();ctx.fillStyle=ctx.strokeStyle=t.color;ctx.lineWidth=.65;ctx.fill();ctx.stroke();
+ }
+}
+const input=document.querySelector('input');
+document.querySelector('form').onsubmit=e=>{e.preventDefault();generate(input.value)};
+document.querySelector('#random').onclick=()=>{input.value=Math.floor(Math.random()*1e8);generate(input.value)};
+canvas.onpointerdown=e=>canvas.setPointerCapture(e.pointerId);
+canvas.onpointermove=e=>{if(canvas.hasPointerCapture(e.pointerId)){angle+=e.movementX*.01;requestDraw()}};
+canvas.onwheel=e=>{e.preventDefault();zoom=Math.max(.5,Math.min(7,zoom*Math.exp(-e.deltaY*.001)));requestDraw()};
+window.onresize=draw;generate(input.value);
+</script></html>
