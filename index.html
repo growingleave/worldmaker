@@ -24,7 +24,7 @@ function generate(seed){
  const masses=[];
  for(let i=0;i<massCount;i++){
   const primary=i===0;
-  const scale=massCount===2?.49:massCount===5?.34:.22;
+  const scale=massCount===2?.49:massCount===5?.34:.145;
   const radius=scale*(primary?1.1:.45+random()*.75);
   const rotation=random()*Math.PI;
   const center=primary&&massCount===2?.30:.08;
@@ -35,7 +35,7 @@ function generate(seed){
    cos:Math.cos(rotation), sin:Math.sin(rotation)
   });
  }
- const seaLevel=(random()-.5)*.17;
+ const seaLevel=(random()-.5)*.11+(massCount===11?.12:0);
  const heights=[];
  for(let j=0;j<=size;j++)for(let i=0;i<=size;i++){
   const x=i/size,y=j/size;
