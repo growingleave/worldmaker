@@ -23,17 +23,22 @@ function sphericalElevations(seed){
   state=(Math.imul(state,1664525)+1013904223)>>>0;
   return state/4294967296;
  }
- // A plane through the globe divides it in two. Blend across each
- // boundary so the broad shapes do not inherit sharp fault lines.
- const faults=Array.from({length:64},(_,index)=>{
-  const z=2*random()-1, azimuth=2*Math.PI*random();
-  const radius=Math.sqrt(1-z*z);
-  const broad=index<20;
-  return {
-   x:radius*Math.cos(azimuth),y:radius*Math.sin(azimuth),z,
-   width:broad?.48:.12, weight:broad?1:.10
-  };
- });
+ // Sample several scales of continuous 3D noise on the globe.
+ const side=40;
+ const lattice=Float32Array.from({length:side**3},()=>2*random()-1);
+ const smooth=t=>t*t*(3-2*t);
+ const mix=(a,b,t)=>a+(b-a)*t;
+ function noise(x,y,z){
+  const ix=Math.floor(x),iy=Math.floor(y),iz=Math.floor(z);
+  const u=smooth(x-ix),v=smooth(y-iy),w=smooth(z-iz);
+  const base=(iz*side+iy)*side+ix;
+  function slice(k){
+   return mix(mix(lattice[k],lattice[k+1],u),
+    mix(lattice[k+side],lattice[k+side+1],u),v);
+  }
+  return mix(slice(base),slice(base+side*side),w);
+ }
+ const scale=1.55+random()*.9;
  const longitude=Array.from({length:size},(_,i)=>{
   const angle=2*Math.PI*i/size;
   return [Math.cos(angle),Math.sin(angle)];
@@ -46,13 +51,12 @@ function sphericalElevations(seed){
   for(let col=0;col<size;col++){
    const [cos,sin]=longitude[col];
    const x=radius*cos,y=radius*sin;
-   let elevation=0;
-   for(const fault of faults){
-    const dot=x*fault.x+y*fault.y+z*fault.z;
-    const t=Math.max(-1,Math.min(1,dot/fault.width));
-    elevation+=fault.weight*t*(1.5-.5*t*t);
-   }
-   field[row*stride+col]=elevation;
+   const broad=noise(4+x*scale,4+y*scale,4+z*scale);
+   const regional=noise(13+x*4,13+y*4,13+z*4);
+   const coast=noise(27+x*9,27+y*9,27+z*9);
+   // Reduce the chance of a long land band where the projection stretches the poles.
+   const polarBias=.82*Math.pow(Math.abs(z),12);
+   field[row*stride+col]=broad+.37*regional+.10*coast-polarBias;
   }
   field[row*stride+size]=field[row*stride];
  }
@@ -65,7 +69,7 @@ function generate(seed, waterPercent=55){
  const seaLevel=ranked[Math.floor((ranked.length-1)*waterPercent/100)];
  const heights=field.map(value=>{
   const elevation=value-seaLevel;
-  return elevation*.12;
+  return elevation*1.8;
  });
  paintAtlas(heights);
  document.querySelector('output').textContent='육각 격자 '+columns+' × '+rows;
