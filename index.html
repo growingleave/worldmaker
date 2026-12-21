@@ -62,17 +62,70 @@ function sphericalElevations(seed){
  }
  return field;
 }
-function generate(seed, waterPercent=55){
- const field=sphericalElevations(seed);
- // Flood the lowest fraction of the same elevation field for every water setting.
+function seaLevelFor(field,waterPercent){
  const ranked=field.slice().sort();
- const seaLevel=ranked[Math.floor((ranked.length-1)*waterPercent/100)];
+ return ranked[Math.floor((ranked.length-1)*waterPercent/100)];
+}
+function countContinents(field,seaLevel){
+ const land=new Uint8Array(size*size);
+ let total=0;
+ for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+  if(field[y*stride+x]>seaLevel){
+   land[y*size+x]=1;
+   total++;
+  }
+ }
+ const minimum=Math.max(size*size*.025,total*.10);
+ const queue=new Int32Array(land.length);
+ let count=0;
+ let end;
+ function visit(i){
+  if(!land[i])return;
+  land[i]=0;
+  queue[end++]=i;
+ }
+ for(let start=0;start<land.length;start++){
+  if(!land[start])continue;
+  end=0;
+  visit(start);
+  for(let head=0;head<end;head++){
+   const i=queue[head],x=i%size;
+   visit(x===0?i+size-1:i-1);
+   visit(x===size-1?i-size+1:i+1);
+   if(i>=size)visit(i-size);
+   if(i+size<land.length)visit(i+size);
+  }
+  if(end>=minimum)count++;
+ }
+ return count;
+}
+function chooseWorld(seed,waterPercent){
+ // Pick a layout at the default sea level so changing the water setting
+ // still floods the same terrain.
+ const target=2+(Array.from(seed).reduce((sum,c)=>sum+c.codePointAt(0),0)%2);
+ let best;
+ for(let attempt=0;attempt<16;attempt++){
+  const field=sphericalElevations(attempt?seed+'\0'+attempt:seed);
+  const seaLevel=seaLevelFor(field,55);
+  const count=countContinents(field,seaLevel);
+  const score=count===target?0:count===2||count===3?1:2+Math.abs(count-target);
+  if(!best||score<best.score)best={field,seaLevel,count,score};
+  if(score===0)break;
+ }
+ if(waterPercent!==55){
+  best.seaLevel=seaLevelFor(best.field,waterPercent);
+  best.count=countContinents(best.field,best.seaLevel);
+ }
+ return best;
+}
+function generate(seed, waterPercent=55){
+ const {field,seaLevel,count}=chooseWorld(seed,waterPercent);
  const heights=field.map(value=>{
   const elevation=value-seaLevel;
   return elevation*1.8;
  });
  paintAtlas(heights);
- document.querySelector('output').textContent='육각 격자 '+columns+' × '+rows;
+ document.querySelector('output').textContent='주요 대륙 '+count+'개 · 육각 격자 '+columns+' × '+rows;
  resetView();
 }
 function paintAtlas(heights){
