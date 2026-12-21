@@ -18,27 +18,40 @@ function generate(seed){
   let a=u%1,b=v%1;a=a*a*(3-2*a);b=b*b*(3-2*b);
   return (1-b)*(grid[i]*(1-a)+grid[i+1]*a)+b*(grid[i+65]*(1-a)+grid[i+66]*a);
  }
- // Overlapping land masses extend past the inland edge of the map.
- const masses=[[.03,.47,.65,.56],[.43,.33,.48,.32],[.60,.60,.31,.30],[.71,.24,.23,.16]];
- const mirror=grid[0]>.5;
- const bayY=.42+(grid[1]-.5)*.17;
+ // Change the large-scale layout before adding coastline detail.
+ const layout=random();
+ const massCount=layout<.3?2:layout<.68?5:11;
+ const masses=[];
+ for(let i=0;i<massCount;i++){
+  const primary=i===0;
+  const scale=massCount===2?.49:massCount===5?.34:.22;
+  const radius=scale*(primary?1.1:.45+random()*.75);
+  const rotation=random()*Math.PI;
+  const center=primary&&massCount===2?.30:.08;
+  const span=1-2*center;
+  masses.push({
+   x:center+span*random(), y:center+span*random(),
+   major:radius, minor:radius*(.42+random()*.57),
+   cos:Math.cos(rotation), sin:Math.sin(rotation)
+  });
+ }
+ const seaLevel=(random()-.5)*.17;
  const heights=[];
  for(let j=0;j<=size;j++)for(let i=0;i<=size;i++){
   const x=i/size,y=j/size;
-  const u=(mirror?1-x:x)+(noise(x,y,4)-.5)*.13;
-  const v=y+(noise(x,y,5)-.5)*.12;
-  let mainland=-Infinity;
-  for(const [cx,cy,rx,ry] of masses){
-   mainland=Math.max(mainland,1-Math.hypot((u-cx)/rx,(v-cy)/ry));
+  const u=x+(noise(x,y,4)-.5)*.24;
+  const v=y+(noise(y,x,5)-.5)*.24;
+  let crust=-Infinity;
+  for(const mass of masses){
+   const dx=u-mass.x,dy=v-mass.y;
+   const long=(dx*mass.cos+dy*mass.sin)/mass.major;
+   const short=(dy*mass.cos-dx*mass.sin)/mass.minor;
+   crust=Math.max(crust,(1-long*long-short*short)*mass.minor*3);
   }
-  const bay=Math.hypot((u-.92)/.39,(v-bayY)/.13)-1;
-  const island=.55-Math.hypot((u-.94)/.11,(v-.76)/.15);
-  const coast=Math.max(Math.min(mainland,bay),island)
-    +(noise(x,y,16)-.5)*.14+(noise(x,y,48)-.5)*.045;
-  const mountainAxis=.29+.18*v+.072*Math.sin(7*v+grid[2]*6);
-  const ridge=Math.exp(-Math.pow((u-mountainAxis)/.083,2));
-  const foothills=Math.pow(noise(x,y,12),3)*7;
-  heights.push(coast>0?Math.min(1,coast*5)*(2+24*ridge+foothills):coast);
+  const coast=crust-seaLevel+(noise(x,y,10)-.5)*.18+(noise(x,y,36)-.5)*.065;
+  const ridge=1-Math.abs(2*noise(x,y,5)-1);
+  const relief=2+19*Math.pow(ridge,5)*noise(x,y,8)+5*noise(x,y,18);
+  heights.push(coast>0?Math.min(1,coast*5)*relief:coast);
  }
  rivers=routeRivers(heights);
  terrainHeights=heights;
