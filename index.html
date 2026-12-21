@@ -1,58 +1,44 @@
 <!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>월드메이커 · 대륙 지도</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#102e35;color:#f5efda;font:16px system-ui}header,footer{padding:1rem 4vw;display:flex;gap:1rem;align-items:center;flex-wrap:wrap}header{border-bottom:1px solid #426068}h1{font:normal 1.8rem Georgia,serif;margin:0 auto 0 0}button,input{font:inherit;padding:.55rem;border-radius:5px;border:1px solid #849e94}input{width:8em}button{background:#e2d7ad;cursor:pointer}canvas{width:100%;height:68vh;display:block;touch-action:none;cursor:grab}footer{justify-content:space-between;border-top:1px solid #426068}
-</style><header><h1>Worldmaker / 대륙 지도</h1><form><label>세계 시드 <input id="seed" value="1729" required maxlength="50"></label> <button>생성</button></form><button id="random">무작위 대륙</button><label><input id="hex" type="checkbox" style="width:auto"> 육각 격자</label></header><canvas aria-label="회전 가능한 대륙 지형"></canvas><footer><output></output><span>드래그로 회전 · 휠로 확대</span></footer>
+</style><header><h1>Worldmaker / 대륙 지도</h1><form><label>세계 시드 <input id="seed" value="1729" required maxlength="50"></label> <label>바다 비율 <input id="water" type="number" min="10" max="90" step="1" value="55" required style="width:4.5em">%</label> <button>생성</button></form><button id="random">무작위 대륙</button><label><input id="hex" type="checkbox" style="width:auto"> 육각 격자</label></header><canvas aria-label="회전 가능한 대륙 지형"></canvas><footer><output></output><span>드래그로 회전 · 휠로 확대</span></footer>
 <script>
 const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d');
 const size=512;
 const stride=size+1;
 const hex=document.querySelector("#hex");
 let colors=[], terrainHeights=[], rivers=[], hexagons=[], angle=-.4, zoom=1;
-function generate(seed){
+function generate(seed, waterPercent=55){
  let state=2166136261;
  for(const c of seed) state=Math.imul(state^c.charCodeAt(0),16777619);
  function random(){state=(Math.imul(state,1664525)+1013904223)>>>0; return state/4294967296}
  const grid=Array.from({length:65*65},random);
  function noise(x,y,f){
-  const u=x*f,v=y*f,i=Math.floor(u)+65*Math.floor(v);
+  const u=Math.max(0,Math.min(63,x*f)),v=Math.max(0,Math.min(63,y*f)),i=Math.floor(u)+65*Math.floor(v);
   let a=u%1,b=v%1;a=a*a*(3-2*a);b=b*b*(3-2*b);
   return (1-b)*(grid[i]*(1-a)+grid[i+1]*a)+b*(grid[i+65]*(1-a)+grid[i+66]*a);
  }
- // Change the large-scale layout before adding coastline detail.
- const layout=random();
- const massCount=layout<.3?2:layout<.68?5:11;
- const masses=[];
- for(let i=0;i<massCount;i++){
-  const primary=i===0;
-  const scale=massCount===2?.49:massCount===5?.34:.145;
-  const radius=scale*(primary?1.1:.45+random()*.75);
-  const rotation=random()*Math.PI;
-  const center=primary&&massCount===2?.30:.08;
-  const span=1-2*center;
-  masses.push({
-   x:center+span*random(), y:center+span*random(),
-   major:radius, minor:radius*(.42+random()*.57),
-   cos:Math.cos(rotation), sin:Math.sin(rotation)
-  });
- }
- const seaLevel=(random()-.5)*.11+(massCount===11?.12:0);
- const heights=[];
+ // Broad elevation fields form the continents. Smaller scales shape the coasts.
+ const broadScale=2+Math.floor(random()*4);
+ const offset=random()*.3;
+ const field=new Float32Array(stride*stride);
  for(let j=0;j<=size;j++)for(let i=0;i<=size;i++){
-  const x=i/size,y=j/size;
-  const u=x+(noise(x,y,4)-.5)*.24;
-  const v=y+(noise(y,x,5)-.5)*.24;
-  let crust=-Infinity;
-  for(const mass of masses){
-   const dx=u-mass.x,dy=v-mass.y;
-   const long=(dx*mass.cos+dy*mass.sin)/mass.major;
-   const short=(dy*mass.cos-dx*mass.sin)/mass.minor;
-   crust=Math.max(crust,(1-long*long-short*short)*mass.minor*3);
-  }
-  const coast=crust-seaLevel+(noise(x,y,10)-.5)*.18+(noise(x,y,36)-.5)*.065;
-  const ridge=1-Math.abs(2*noise(x,y,5)-1);
-  const relief=2+19*Math.pow(ridge,5)*noise(x,y,8)+5*noise(x,y,18);
-  heights.push(coast>0?Math.min(1,coast*5)*relief:coast);
+  const x=(i/size)*.65+offset,y=(j/size)*.65+offset;
+  const u=x+(noise(x,y,5)-.5)*.14;
+  const v=y+(noise(y,x,7)-.5)*.14;
+  field[j*stride+i]=noise(u,v,broadScale)
+   +.44*noise(v,u,broadScale*2)
+   +.23*noise(u,v,broadScale*4)
+   +.11*noise(v,u,broadScale*8)
+   +.05*noise(u,v,broadScale*12);
  }
+ // Flood the lowest fraction of the same elevation field for every water setting.
+ const ranked=field.slice().sort();
+ const seaLevel=ranked[Math.floor((ranked.length-1)*waterPercent/100)];
+ const heights=field.map(value=>{
+  const elevation=value-seaLevel;
+  return elevation>0?elevation*(15+28*elevation):elevation;
+ });
  rivers=routeRivers(heights);
  terrainHeights=heights;
  hexagons=makeHexagons(heights);
@@ -187,10 +173,11 @@ function draw(){
 }
 hex.onchange=requestDraw;
 const input=document.querySelector('#seed');
-document.querySelector('form').onsubmit=e=>{e.preventDefault();generate(input.value)};
-document.querySelector('#random').onclick=()=>{input.value=Math.floor(Math.random()*1e8);generate(input.value)};
+const waterInput=document.querySelector('#water');
+document.querySelector('form').onsubmit=e=>{e.preventDefault();generate(input.value,waterInput.valueAsNumber)};
+document.querySelector('#random').onclick=()=>{if(!waterInput.reportValidity())return;input.value=Math.floor(Math.random()*1e8);generate(input.value,waterInput.valueAsNumber)};
 canvas.onpointerdown=e=>canvas.setPointerCapture(e.pointerId);
 canvas.onpointermove=e=>{if(canvas.hasPointerCapture(e.pointerId)){angle+=e.movementX*.01;interact()}};
 canvas.onwheel=e=>{e.preventDefault();zoom=Math.max(.5,Math.min(7,zoom*Math.exp(-e.deltaY*.001)));interact()};
-window.onresize=draw;generate(input.value);
+window.onresize=draw;generate(input.value,waterInput.valueAsNumber);
 </script></html>
