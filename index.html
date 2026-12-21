@@ -16,14 +16,27 @@ function generate(seed){
   let a=u%1,b=v%1;a=a*a*(3-2*a);b=b*b*(3-2*b);
   return (1-b)*(grid[i]*(1-a)+grid[i+1]*a)+b*(grid[i+65]*(1-a)+grid[i+66]*a);
  }
+ // Overlapping land masses extend past the inland edge of the map.
+ const masses=[[.03,.47,.65,.56],[.43,.33,.48,.32],[.60,.60,.31,.30],[.71,.24,.23,.16]];
+ const mirror=grid[0]>.5;
+ const bayY=.42+(grid[1]-.5)*.17;
  const heights=[];
  for(let j=0;j<=size;j++)for(let i=0;i<=size;i++){
   const x=i/size,y=j/size;
-  const bend=(noise(x,y,3)-.5)*.23;
-  const coast=.76-Math.hypot((x-.5+bend)*1.85,(y-.5)*2.05)
-    +(noise(x,y,5)-.5)*.45+(noise(x,y,16)-.5)*.19+(noise(x,y,48)-.5)*.065;
-  const ridge=Math.exp(-12*Math.abs(x-.35-.22*y-.12*Math.sin(8*y+grid[2]*6)));
-  heights.push(coast>0?coast*(6+ridge*34+Math.pow(noise(x,y,7),4)*22+noise(x,y,24)*5):coast);
+  const u=(mirror?1-x:x)+(noise(x,y,4)-.5)*.13;
+  const v=y+(noise(x,y,5)-.5)*.12;
+  let mainland=-Infinity;
+  for(const [cx,cy,rx,ry] of masses){
+   mainland=Math.max(mainland,1-Math.hypot((u-cx)/rx,(v-cy)/ry));
+  }
+  const bay=Math.hypot((u-.92)/.39,(v-bayY)/.13)-1;
+  const island=.55-Math.hypot((u-.94)/.11,(v-.76)/.15);
+  const coast=Math.max(Math.min(mainland,bay),island)
+    +(noise(x,y,16)-.5)*.14+(noise(x,y,48)-.5)*.045;
+  const mountainAxis=.29+.18*v+.072*Math.sin(7*v+grid[2]*6);
+  const ridge=Math.exp(-Math.pow((u-mountainAxis)/.083,2));
+  const foothills=Math.pow(noise(x,y,12),3)*7;
+  heights.push(coast>0?Math.min(1,coast*5)*(2+24*ridge+foothills):coast);
  }
  terrainHeights=heights;
  tiles=[];
