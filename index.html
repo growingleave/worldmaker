@@ -16,36 +16,56 @@ for(const layer of [atlas,gridLayer]){
  layer.height=mapHeight;
 }
 let zoom=1, panX=0, panY=0;
-function generate(seed, waterPercent=55){
+function sphericalElevations(seed){
  let state=2166136261;
- for(const c of seed) state=Math.imul(state^c.charCodeAt(0),16777619);
- function random(){state=(Math.imul(state,1664525)+1013904223)>>>0; return state/4294967296}
- const grid=Array.from({length:65*65},random);
- function noise(x,y,f){
-  const u=Math.max(0,Math.min(63,x*f)),v=Math.max(0,Math.min(63,y*f)),i=Math.floor(u)+65*Math.floor(v);
-  let a=u%1,b=v%1;a=a*a*(3-2*a);b=b*b*(3-2*b);
-  return (1-b)*(grid[i]*(1-a)+grid[i+1]*a)+b*(grid[i+65]*(1-a)+grid[i+66]*a);
+ for(const c of seed)state=Math.imul(state^c.codePointAt(0),16777619);
+ function random(){
+  state=(Math.imul(state,1664525)+1013904223)>>>0;
+  return state/4294967296;
  }
- // Broad elevation fields form the continents. Smaller scales shape the coasts.
- const broadScale=2+Math.floor(random()*4);
- const offset=random()*.3;
+ // A plane through the globe divides it in two. Blend across each
+ // boundary so the broad shapes do not inherit sharp fault lines.
+ const faults=Array.from({length:64},(_,index)=>{
+  const z=2*random()-1, azimuth=2*Math.PI*random();
+  const radius=Math.sqrt(1-z*z);
+  const broad=index<20;
+  return {
+   x:radius*Math.cos(azimuth),y:radius*Math.sin(azimuth),z,
+   width:broad?.48:.12, weight:broad?1:.10
+  };
+ });
+ const longitude=Array.from({length:size},(_,i)=>{
+  const angle=2*Math.PI*i/size;
+  return [Math.cos(angle),Math.sin(angle)];
+ });
  const field=new Float32Array(stride*stride);
- for(let j=0;j<=size;j++)for(let i=0;i<=size;i++){
-  const x=(i/size)*.65+offset,y=(j/size)*.65+offset;
-  const u=x+(noise(x,y,5)-.5)*.14;
-  const v=y+(noise(y,x,7)-.5)*.14;
-  field[j*stride+i]=noise(u,v,broadScale)
-   +.44*noise(v,u,broadScale*2)
-   +.23*noise(u,v,broadScale*4)
-   +.11*noise(v,u,broadScale*8)
-   +.05*noise(u,v,broadScale*12);
+ for(let row=0;row<=size;row++){
+  const latitude=Math.PI*(.5-row/size);
+  const radius=row===0||row===size?0:Math.cos(latitude);
+  const z=Math.sin(latitude);
+  for(let col=0;col<size;col++){
+   const [cos,sin]=longitude[col];
+   const x=radius*cos,y=radius*sin;
+   let elevation=0;
+   for(const fault of faults){
+    const dot=x*fault.x+y*fault.y+z*fault.z;
+    const t=Math.max(-1,Math.min(1,dot/fault.width));
+    elevation+=fault.weight*t*(1.5-.5*t*t);
+   }
+   field[row*stride+col]=elevation;
+  }
+  field[row*stride+size]=field[row*stride];
  }
+ return field;
+}
+function generate(seed, waterPercent=55){
+ const field=sphericalElevations(seed);
  // Flood the lowest fraction of the same elevation field for every water setting.
  const ranked=field.slice().sort();
  const seaLevel=ranked[Math.floor((ranked.length-1)*waterPercent/100)];
  const heights=field.map(value=>{
   const elevation=value-seaLevel;
-  return elevation>0?elevation*(15+28*elevation):elevation;
+  return elevation*.12;
  });
  paintAtlas(heights);
  document.querySelector('output').textContent='육각 격자 '+columns+' × '+rows;
@@ -111,9 +131,21 @@ function draw(){
  ctx.setTransform(density,0,0,density,0,0);
  ctx.clearRect(0,0,w,h);
  const scale=Math.min(w/mapWidth,h/mapHeight)*zoom;
- const x=(w-mapWidth*scale)/2+panX,y=(h-mapHeight*scale)/2+panY;
- ctx.drawImage(atlas,x,y,mapWidth*scale,mapHeight*scale);
- if(hex.checked)ctx.drawImage(gridLayer,x,y,mapWidth*scale,mapHeight*scale);
+ const width=mapWidth*scale,height=mapHeight*scale;
+ if(width<=0||height<=0)return;
+ const left=Math.max(0,(w-width)/2), right=w-left;
+ const origin=(w-width)/2+panX;
+ const start=left+((origin-left)%width+width)%width-width;
+ const y=(h-height)/2+panY;
+ ctx.save();
+ ctx.beginPath();
+ ctx.rect(left,0,right-left,h);
+ ctx.clip();
+ for(let x=start;x<right;x+=width){
+  ctx.drawImage(atlas,x,y,width,height);
+  if(hex.checked)ctx.drawImage(gridLayer,x,y,width,height);
+ }
+ ctx.restore();
 }
 function resetView(){
  zoom=1;
